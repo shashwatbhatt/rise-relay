@@ -1648,67 +1648,75 @@ class SettingsSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SafeArea(
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(20, 20, 20, 26),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Appearance & setup',
-            style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 7),
-          const Text(
-            'Choose a look and check that alerts can reach you.',
-            style: TextStyle(color: muted),
-          ),
-          const SizedBox(height: 20),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.notifications_active_outlined),
-            title: const Text('Test alarm'),
-            subtitle: const Text('Sends a test alert in about 12 seconds'),
-            onTap: () {
-              Navigator.pop(context);
-              Future.microtask(onTestAlarm);
-            },
-          ),
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.play_circle_outline_rounded),
-            title: const Text('Quick tour'),
-            subtitle: const Text('See how the relay works'),
-            onTap: () {
-              Navigator.pop(context);
-              Future.microtask(onReplayTour);
-            },
-          ),
-          const Divider(color: Color(0xFF2C3344)),
-          const Padding(
-            padding: EdgeInsets.only(top: 8, bottom: 4),
-            child: _SectionLabel('COLOR THEME'),
-          ),
-          for (final look in ['lime', 'coral', 'sky', 'violet'])
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: CircleAvatar(
-                backgroundColor: accentFor(look),
-                radius: 13,
+    child: ConstrainedBox(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * .88,
+      ),
+      child: SingleChildScrollView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 26),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Appearance & setup',
+                style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800),
               ),
-              title: Text(lookName(look)),
-              trailing: appLook.value == look
-                  ? Icon(
-                      Icons.check_circle_rounded,
-                      color: Theme.of(context).colorScheme.primary,
-                    )
-                  : null,
-              onTap: () {
-                onThemeSelected(look);
-                Navigator.pop(context);
-              },
-            ),
-        ],
+              const SizedBox(height: 7),
+              const Text(
+                'Choose a look and check that alerts can reach you.',
+                style: TextStyle(color: muted),
+              ),
+              const SizedBox(height: 20),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.notifications_active_outlined),
+                title: const Text('Test alarm'),
+                subtitle: const Text('Sends a test alert in about 12 seconds'),
+                onTap: () {
+                  Navigator.pop(context);
+                  Future.microtask(onTestAlarm);
+                },
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.play_circle_outline_rounded),
+                title: const Text('Quick tour'),
+                subtitle: const Text('See how the relay works'),
+                onTap: () {
+                  Navigator.pop(context);
+                  Future.microtask(onReplayTour);
+                },
+              ),
+              const Divider(color: Color(0xFF2C3344)),
+              const Padding(
+                padding: EdgeInsets.only(top: 8, bottom: 4),
+                child: _SectionLabel('COLOR THEME'),
+              ),
+              for (final look in ['lime', 'coral', 'sky', 'violet'])
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: CircleAvatar(
+                    backgroundColor: accentFor(look),
+                    radius: 13,
+                  ),
+                  title: Text(lookName(look)),
+                  trailing: appLook.value == look
+                      ? Icon(
+                          Icons.check_circle_rounded,
+                          color: Theme.of(context).colorScheme.primary,
+                        )
+                      : null,
+                  onTap: () {
+                    onThemeSelected(look);
+                    Navigator.pop(context);
+                  },
+                ),
+            ],
+          ),
+        ),
       ),
     ),
   );
