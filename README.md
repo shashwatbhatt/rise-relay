@@ -6,6 +6,8 @@ Rise Relay is a playful alarm clock for anyone who wants a gentler, more configu
 
 ## How the relay works
 
+Ever open your clock app and set **5:45, 5:50, 5:55, and 6:00** one by one because a single alarm doesn’t feel like enough? That familiar night-before routine means creating and checking four separate alarms just to get up at six. Rise Relay lets you set the wake-up time once and builds the reminders for you.
+
 Need to wake up at **6:00 AM**? Choose three nudges, five minutes apart, before the main alarm:
 
 **5:45 → 5:50 → 5:55 → 6:00**

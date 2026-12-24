@@ -919,7 +919,7 @@ class _OnboardingTourState extends State<OnboardingTour> {
                       icon: Icons.wb_sunny_rounded,
                       title: 'One wake-up time.\nA relay to get there.',
                       body:
-                          'Choose when you need to be up. Rise Relay adds gentle nudges around that time.',
+                          'Ever set 5:45, 5:50, 5:55, and 6:00 one by one before bed? Set 6:00 once. Rise Relay builds the rest.',
                       child: Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 12,
