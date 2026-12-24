@@ -11,6 +11,10 @@ class AlarmPlan {
     required this.direction,
     required this.intervalMinutes,
     required this.reminderCount,
+    this.snoozeMinutes = 5,
+    this.soundEnabled = true,
+    this.vibrationEnabled = true,
+    this.challenge = WakeChallenge.none,
     this.enabled = true,
   });
 
@@ -21,6 +25,10 @@ class AlarmPlan {
   final RelayDirection direction;
   final int intervalMinutes;
   final int reminderCount;
+  final int snoozeMinutes;
+  final bool soundEnabled;
+  final bool vibrationEnabled;
+  final WakeChallenge challenge;
   final bool enabled;
 
   AlarmPlan copyWith({
@@ -30,6 +38,10 @@ class AlarmPlan {
     RelayDirection? direction,
     int? intervalMinutes,
     int? reminderCount,
+    int? snoozeMinutes,
+    bool? soundEnabled,
+    bool? vibrationEnabled,
+    WakeChallenge? challenge,
     bool? enabled,
   }) => AlarmPlan(
     id: id,
@@ -39,16 +51,69 @@ class AlarmPlan {
     direction: direction ?? this.direction,
     intervalMinutes: intervalMinutes ?? this.intervalMinutes,
     reminderCount: reminderCount ?? this.reminderCount,
+    snoozeMinutes: snoozeMinutes ?? this.snoozeMinutes,
+    soundEnabled: soundEnabled ?? this.soundEnabled,
+    vibrationEnabled: vibrationEnabled ?? this.vibrationEnabled,
+    challenge: challenge ?? this.challenge,
     enabled: enabled ?? this.enabled,
   );
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'label': label,
+    'minuteOfDay': time.hour * 60 + time.minute,
+    'days': days.toList()..sort(),
+    'direction': direction.name,
+    'intervalMinutes': intervalMinutes,
+    'reminderCount': reminderCount,
+    'snoozeMinutes': snoozeMinutes,
+    'soundEnabled': soundEnabled,
+    'vibrationEnabled': vibrationEnabled,
+    'challenge': challenge.name,
+    'enabled': enabled,
+  };
+
+  factory AlarmPlan.fromJson(Map<String, dynamic> json) {
+    final minuteOfDay = (json['minuteOfDay'] as num?)?.toInt() ?? 360;
+    return AlarmPlan(
+      id:
+          json['id'] as String? ??
+          DateTime.now().microsecondsSinceEpoch.toString(),
+      label: json['label'] as String? ?? 'Wake up',
+      time: TimeOfDay(hour: minuteOfDay ~/ 60, minute: minuteOfDay % 60),
+      days: (json['days'] as List<dynamic>? ?? const <dynamic>[])
+          .map((day) => (day as num).toInt())
+          .toSet(),
+      direction: RelayDirection.values.firstWhere(
+        (value) => value.name == json['direction'],
+        orElse: () => RelayDirection.before,
+      ),
+      intervalMinutes: (json['intervalMinutes'] as num?)?.toInt() ?? 5,
+      reminderCount: (json['reminderCount'] as num?)?.toInt() ?? 3,
+      snoozeMinutes: (json['snoozeMinutes'] as num?)?.toInt() ?? 5,
+      soundEnabled: json['soundEnabled'] as bool? ?? true,
+      vibrationEnabled: json['vibrationEnabled'] as bool? ?? true,
+      challenge: WakeChallenge.values.firstWhere(
+        (value) => value.name == json['challenge'],
+        orElse: () => WakeChallenge.none,
+      ),
+      enabled: json['enabled'] as bool? ?? true,
+    );
+  }
 }
+
+enum WakeChallenge { none, quickTap, math }
 
 class RelayMoment {
   const RelayMoment({required this.minuteOfDay, required this.isMain});
   final int minuteOfDay;
   final bool isMain;
 
-  TimeOfDay get time => TimeOfDay(hour: minuteOfDay ~/ 60, minute: minuteOfDay % 60);
+  int get dayOffset => minuteOfDay ~/ 1440;
+  TimeOfDay get time {
+    final minute = ((minuteOfDay % 1440) + 1440) % 1440;
+    return TimeOfDay(hour: minute ~/ 60, minute: minute % 60);
+  }
 }
 
 /// Expands a single wake time into its ordered reminder sequence.
@@ -60,19 +125,25 @@ List<RelayMoment> buildRelaySequence({
   required int reminderCount,
 }) {
   if (intervalMinutes < 1 || reminderCount < 0) {
-    throw ArgumentError('Interval must be positive and count cannot be negative.');
+    throw ArgumentError(
+      'Interval must be positive and count cannot be negative.',
+    );
   }
   final main = mainTime.hour * 60 + mainTime.minute;
   final result = <RelayMoment>[];
   if (direction == RelayDirection.before || direction == RelayDirection.both) {
     for (var i = reminderCount; i >= 1; i--) {
-      result.add(RelayMoment(minuteOfDay: main - i * intervalMinutes, isMain: false));
+      result.add(
+        RelayMoment(minuteOfDay: main - i * intervalMinutes, isMain: false),
+      );
     }
   }
   result.add(RelayMoment(minuteOfDay: main, isMain: true));
   if (direction == RelayDirection.after || direction == RelayDirection.both) {
     for (var i = 1; i <= reminderCount; i++) {
-      result.add(RelayMoment(minuteOfDay: main + i * intervalMinutes, isMain: false));
+      result.add(
+        RelayMoment(minuteOfDay: main + i * intervalMinutes, isMain: false),
+      );
     }
   }
   return result;
@@ -89,8 +160,10 @@ const weekdayNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 String describeDays(Set<int> days) {
   if (days.length == 7) return 'Every day';
   if (days.isEmpty) return 'One time';
-  if (days.length == 5 && !days.contains(6) && !days.contains(7)) return 'Weekdays';
-  if (days.length == 2 && days.contains(6) && days.contains(7)) return 'Weekends';
+  if (days.length == 5 && !days.contains(6) && !days.contains(7))
+    return 'Weekdays';
+  if (days.length == 2 && days.contains(6) && days.contains(7))
+    return 'Weekends';
   final ordered = days.toList()..sort();
   return ordered.map((day) => weekdayNames[day - 1]).join(' · ');
 }

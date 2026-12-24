@@ -2,40 +2,36 @@
 
 **One wake-up time. A whole relay of reminders.**
 
-Rise Relay is a playful alarm clock for people who want a little more help getting up. Set the time you actually need to wake up, and the app builds a configurable sequence of alarms around it. Each reminder hands off to the next until the main alarm time arrives.
+Rise Relay is a playful alarm clock for anyone who wants a gentler, more configurable way to wake up. Set the time you need to be up and the app automatically schedules a sequence of nudges around it. Each reminder passes the baton to the next until your main alarm.
 
-## The idea
+## How the relay works
 
-Say you need to be up at **6:00 AM**. Set three nudges, five minutes apart, before the main alarm and Rise Relay lays out:
+Need to wake up at **6:00 AM**? Choose three nudges, five minutes apart, before the main alarm:
 
 **5:45 → 5:50 → 5:55 → 6:00**
 
-You can place nudges before the main alarm, after it as backups, or on both sides. Choose how many reminders to add and how far apart they should be. Set an alarm once or repeat it on selected days.
+Put nudges before the main alarm, after it as backups, or on both sides. Pick the number of nudges and the minutes between them. Alarms can run once or repeat on selected days, and each one can have its own friendly label.
 
-The goal is to make waking up feel a little more encouraging and a little less like a battle. Alarms can have friendly names and a colorful sequence preview, with room for more personality as the app grows.
+## Features
 
-## Product direction
+- Create, edit, enable, disable, and delete multiple alarms
+- Configure a relay before, after, or on both sides of the main wake-up time
+- Choose the number and spacing of nudges, with a live sequence preview
+- Repeat on any weekdays, weekends, every day, or once
+- Set sound, vibration, and snooze length per alarm
+- Optional quick-tap and mental-math wake-up challenges
+- Four colorful looks: Lime Light, Peach Sunrise, Blue Sky, and Dream Pop
+- Save alarm plans and appearance on the device
+- Schedule local alarms that remain available after the app closes; Android scheduling is restored after device restart
+- Show alarm reminders on the Android lock screen when system permission allows
+- Use Apple AlarmKit for eligible alarms on iOS 26 and later, with notification scheduling on older iOS releases
+- Offer a notification fallback when Android exact-alarm access is unavailable
 
-The full app is intended to include the familiar alarm-clock essentials alongside the relay feature:
+## Platform notes
 
-- Multiple alarms with custom labels and repeat days
-- Configurable snooze, sound, and vibration
-- Reliable scheduling that survives app closure and device restart
-- Clear permission guidance and a useful fallback when precise scheduling is unavailable
-- Optional wake-up challenges and playful themes
+Mobile alarm reminders are scheduled locally on the device. Android can use exact alarms when the user grants the system access; otherwise Rise Relay schedules an inexact notification and explains the limitation. iOS 26 and later can use AlarmKit for standard sound-enabled alarms; alarms with a wake challenge or muted sound use scheduled notifications. Older iOS releases use scheduled notifications and follow the system's alert, sound, Focus, and lock-screen settings.
 
-The alarm sequence is the heart of Rise Relay. Each alarm stays easy to understand and quick to edit, while the app handles the extra reminders for you.
-
-## Current status
-
-This repository contains the first Flutter UI prototype for iOS, Android, and web. It currently supports:
-
-- Viewing, adding, editing, enabling, and disabling alarm plans
-- Choosing a wake time and repeat days
-- Setting nudges before or after the main time, with configurable spacing and count
-- Previewing the resulting sequence as you edit it
-
-Alarm plans are currently held in memory. They do not yet persist after the app closes, and the prototype does not schedule alarms or play sounds. Persistent storage and native alarm scheduling are the next implementation steps: Android exact alarms and Apple AlarmKit, with a notification fallback where appropriate.
+The web build is useful for trying the interface and saving plans in that browser, but browsers do not provide the same dependable background alarm scheduling as the mobile apps. Use Android or iOS for alarms that need to ring when Rise Relay is closed.
 
 ## Run locally
 
@@ -46,4 +42,8 @@ flutter pub get
 flutter run
 ```
 
-The sequence rules live in `lib/alarm_plan.dart`; the current app interface is in `lib/main.dart`.
+The relay sequence and alarm settings are in `lib/alarm_plan.dart`, notification scheduling is in `lib/alarm_notifications.dart`, local storage is in `lib/alarm_repository.dart`, and the app interface is in `lib/main.dart`.
+
+## Project status
+
+Rise Relay is an early Flutter app for Android, iOS, and web. Before a store release, the AlarmKit Live Activity widget target must be added to the iOS Xcode project, then native alarm flows should be exercised on current Android and iPhone devices. The app also needs final store artwork, privacy details, and release signing setup.
