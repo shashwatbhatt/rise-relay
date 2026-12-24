@@ -301,13 +301,17 @@ class _AlarmHomeState extends State<AlarmHome> {
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: panel,
-      builder: (context) => SettingsSheet(
-        onTestAlarm: _testAlarm,
-        onReplayTour: _replayTour,
-        onThemeSelected: (look) async {
-          appLook.value = look;
-          await _repository.saveTheme(look);
-        },
+      isScrollControlled: true,
+      builder: (context) => FractionallySizedBox(
+        heightFactor: .9,
+        child: SettingsSheet(
+          onTestAlarm: _testAlarm,
+          onReplayTour: _replayTour,
+          onThemeSelected: (look) async {
+            appLook.value = look;
+            await _repository.saveTheme(look);
+          },
+        ),
       ),
     );
   }
