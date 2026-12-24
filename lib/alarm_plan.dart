@@ -116,6 +116,79 @@ class RelayMoment {
   }
 }
 
+class UpcomingRelayEvent {
+  const UpcomingRelayEvent({
+    required this.alarm,
+    required this.moment,
+    required this.when,
+    required this.sequenceIndex,
+    required this.sequenceLength,
+  });
+
+  final AlarmPlan alarm;
+  final RelayMoment moment;
+  final DateTime when;
+  final int sequenceIndex;
+  final int sequenceLength;
+}
+
+UpcomingRelayEvent? findNextRelayEvent(
+  Iterable<AlarmPlan> alarms, {
+  DateTime? now,
+}) {
+  final current = now ?? DateTime.now();
+  UpcomingRelayEvent? next;
+  for (final alarm in alarms.where((item) => item.enabled)) {
+    final sequence = buildRelaySequence(
+      mainTime: alarm.time,
+      direction: alarm.direction,
+      intervalMinutes: alarm.intervalMinutes,
+      reminderCount: alarm.reminderCount,
+    );
+    final mainMinute = alarm.time.hour * 60 + alarm.time.minute;
+    final firstDay =
+        alarm.days.isEmpty &&
+            !DateTime(
+              current.year,
+              current.month,
+              current.day,
+              alarm.time.hour,
+              alarm.time.minute,
+            ).isAfter(current)
+        ? 1
+        : 0;
+    for (var day = firstDay; day <= 7; day++) {
+      final date = DateTime(current.year, current.month, current.day + day);
+      if (alarm.days.isNotEmpty && !alarm.days.contains(date.weekday)) continue;
+      final main = DateTime(
+        date.year,
+        date.month,
+        date.day,
+        alarm.time.hour,
+        alarm.time.minute,
+      );
+      for (var index = 0; index < sequence.length; index++) {
+        final moment = sequence[index];
+        final when = main.add(
+          Duration(minutes: moment.minuteOfDay - mainMinute),
+        );
+        if (!when.isAfter(current)) continue;
+        if (next == null || when.isBefore(next.when)) {
+          next = UpcomingRelayEvent(
+            alarm: alarm,
+            moment: moment,
+            when: when,
+            sequenceIndex: index,
+            sequenceLength: sequence.length,
+          );
+        }
+      }
+      if (alarm.days.isEmpty) break;
+    }
+  }
+  return next;
+}
+
 /// Expands a single wake time into its ordered reminder sequence.
 /// Counts refer to reminders on each selected side, in addition to the main alarm.
 List<RelayMoment> buildRelaySequence({

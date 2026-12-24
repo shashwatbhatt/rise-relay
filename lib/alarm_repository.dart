@@ -7,6 +7,8 @@ import 'alarm_plan.dart';
 class AlarmRepository {
   static const _alarmsKey = 'rise_relay.alarms.v1';
   static const _themeKey = 'rise_relay.theme.v1';
+  static const _onboardingKey = 'rise_relay.onboarding.v1';
+  static const _permissionIntroKey = 'rise_relay.permission_intro.v1';
 
   Future<List<AlarmPlan>> loadAlarms() async {
     final preferences = await SharedPreferences.getInstance();
@@ -37,5 +39,25 @@ class AlarmRepository {
   Future<void> saveTheme(String theme) async {
     final preferences = await SharedPreferences.getInstance();
     await preferences.setString(_themeKey, theme);
+  }
+
+  Future<bool> hasSeenOnboarding() async {
+    final preferences = await SharedPreferences.getInstance();
+    return preferences.getBool(_onboardingKey) ?? false;
+  }
+
+  Future<void> markOnboardingSeen() async {
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setBool(_onboardingKey, true);
+  }
+
+  Future<bool> hasExplainedPermissions() async {
+    final preferences = await SharedPreferences.getInstance();
+    return preferences.getBool(_permissionIntroKey) ?? false;
+  }
+
+  Future<void> markPermissionsExplained() async {
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setBool(_permissionIntroKey, true);
   }
 }

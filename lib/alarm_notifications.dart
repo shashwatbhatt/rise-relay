@@ -182,7 +182,82 @@ class AlarmNotifications {
         await _scheduleAlarm(alarm, scheduleMode);
       }
     }
+    if (defaultTargetPlatform == TargetPlatform.android && !exactAllowed) {
+      return 'Android exact alarm access is off. Rise Relay can still alert you, but the time may be less precise.';
+    }
     return null;
+  }
+
+  static Future<String?> deliveryNotice() async {
+    if (kIsWeb) return null;
+    await initialize();
+    final android = _plugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
+    if (android != null) {
+      final enabled = await android.areNotificationsEnabled();
+      if (enabled == false) {
+        return 'Notifications are off. Your alarms are saved but cannot alert you.';
+      }
+      final exact = await android.canScheduleExactNotifications() ?? false;
+      if (!exact) {
+        return 'Exact alarm access is off. Your alarms may ring later than scheduled.';
+      }
+    }
+    final ios = _plugin
+        .resolvePlatformSpecificImplementation<
+          IOSFlutterLocalNotificationsPlugin
+        >();
+    if (ios != null) {
+      final permissions = await ios.checkPermissions();
+      if (permissions?.isEnabled == false) {
+        return 'Notifications are off. Challenge and muted alarms may not alert; allow notifications to enable every alarm type.';
+      }
+      try {
+        final version = await _alarmKit.getPlatformVersion();
+        final major = int.tryParse((version ?? '').split('.').first) ?? 0;
+        if (major >= 26 &&
+            await _alarmKit.getAuthorizationState() ==
+                AlarmAuthorizationState.authorized) {
+          return null;
+        }
+      } on PlatformException {
+        // Older iOS releases use the local notification permission below.
+      }
+    }
+    return null;
+  }
+
+  static Future<void> testAlarm() async {
+    if (kIsWeb) return;
+    await initialize();
+    final when = tz.TZDateTime.now(tz.local).add(const Duration(seconds: 12));
+    final android = _plugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
+    final exact = await android?.canScheduleExactNotifications() ?? false;
+    await _plugin.zonedSchedule(
+      id: _stableId('test:${DateTime.now().microsecondsSinceEpoch}'),
+      title: 'Rise Relay test',
+      body: 'Your alarm sound and notification are working.',
+      scheduledDate: when,
+      notificationDetails: const NotificationDetails(
+        android: AndroidNotificationDetails(
+          'rise_relay_test',
+          'Rise Relay test alarms',
+          channelDescription: 'One-time alarm setup checks',
+          importance: Importance.max,
+          priority: Priority.max,
+          category: AndroidNotificationCategory.alarm,
+        ),
+        iOS: DarwinNotificationDetails(presentAlert: true, presentSound: true),
+      ),
+      androidScheduleMode: exact
+          ? AndroidScheduleMode.exactAllowWhileIdle
+          : AndroidScheduleMode.inexactAllowWhileIdle,
+    );
   }
 
   static Future<bool> _trySyncWithAlarmKit(
@@ -339,10 +414,12 @@ class AlarmNotifications {
       reminderCount: alarm.reminderCount,
     );
     if (alarm.days.isEmpty) {
-      final anchor = _nextOneTimeAnchor(alarm, sequence.first.minuteOfDay);
+      final anchor = _nextOneTimeAnchor(alarm);
+      final now = tz.TZDateTime.now(tz.local);
       for (var i = 0; i < sequence.length; i++) {
         final moment = sequence[i];
         final date = anchor.add(Duration(minutes: moment.minuteOfDay));
+        if (!date.isAfter(now)) continue;
         await _scheduleMoment(
           alarm,
           moment,
@@ -372,7 +449,7 @@ class AlarmNotifications {
     }
   }
 
-  static tz.TZDateTime _nextOneTimeAnchor(AlarmPlan alarm, int earliestMinute) {
+  static tz.TZDateTime _nextOneTimeAnchor(AlarmPlan alarm) {
     final now = tz.TZDateTime.now(tz.local);
     var anchor = tz.TZDateTime(
       tz.local,
@@ -382,8 +459,7 @@ class AlarmNotifications {
       alarm.time.hour,
       alarm.time.minute,
     );
-    if (!anchor.isAfter(now) ||
-        anchor.add(Duration(minutes: earliestMinute)).isBefore(now)) {
+    if (!anchor.isAfter(now)) {
       anchor = anchor.add(const Duration(days: 1));
     }
     return anchor;

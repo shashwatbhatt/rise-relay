@@ -20,8 +20,10 @@ Put nudges before the main alarm, after it as backups, or on both sides. Pick th
 - Repeat on any weekdays, weekends, every day, or once
 - Set sound, vibration, and snooze length per alarm
 - Optional quick-tap and mental-math wake-up challenges
+- A skippable, replayable 30-second first-run tour
 - Four colorful looks: Lime Light, Peach Sunrise, Blue Sky, and Dream Pop
 - Save alarm plans and appearance on the device
+- A test alarm and a visible warning when Android alert permissions can affect timing
 - Schedule local alarms that remain available after the app closes; Android scheduling is restored after device restart
 - Show alarm reminders on the Android lock screen when system permission allows
 - Use Apple AlarmKit for eligible alarms on iOS 26 and later, with notification scheduling on older iOS releases
@@ -29,7 +31,7 @@ Put nudges before the main alarm, after it as backups, or on both sides. Pick th
 
 ## Platform notes
 
-Mobile alarm reminders are scheduled locally on the device. Android can use exact alarms when the user grants the system access; otherwise Rise Relay schedules an inexact notification and explains the limitation. iOS 26 and later can use AlarmKit for standard sound-enabled alarms; alarms with a wake challenge or muted sound use scheduled notifications. Older iOS releases use scheduled notifications and follow the system's alert, sound, Focus, and lock-screen settings.
+Mobile alarm reminders are scheduled locally on the device. Android can use exact alarms when the user grants the system access; otherwise Rise Relay schedules an inexact notification and shows a timing warning. iOS 26 and later can use AlarmKit for standard sound-enabled alarms; alarms with a wake challenge or muted sound use scheduled notifications. Older iOS releases use scheduled notifications and follow the system's alert, sound, Focus, and lock-screen settings. iPhone vibration follows system alarm settings.
 
 The web build is useful for trying the interface and saving plans in that browser, but browsers do not provide the same dependable background alarm scheduling as the mobile apps. Use Android or iOS for alarms that need to ring when Rise Relay is closed.
 

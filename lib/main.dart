@@ -69,6 +69,7 @@ class _AlarmHomeState extends State<AlarmHome> {
   final AlarmRepository _repository = AlarmRepository();
   final List<AlarmPlan> _alarms = [];
   bool _loading = true;
+  String? _deliveryNotice;
 
   @override
   void initState() {
@@ -85,6 +86,7 @@ class _AlarmHomeState extends State<AlarmHome> {
       ..addAll(loaded);
     appLook.value = look;
     await AlarmNotifications.sync(_alarms, previousAlarms: _alarms);
+    _deliveryNotice = await AlarmNotifications.deliveryNotice();
     if (!mounted) return;
     setState(() => _loading = false);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -98,8 +100,19 @@ class _AlarmHomeState extends State<AlarmHome> {
           unawaited(AlarmNotifications.snooze(matches.first));
       } else if (payload != null) {
         _openWakeFromPayload(payload);
+      } else {
+        unawaited(_showFirstRunTour());
       }
     });
+  }
+
+  Future<void> _showFirstRunTour() async {
+    if (await _repository.hasSeenOnboarding() || !mounted) return;
+    final startAlarm = await Navigator.of(
+      context,
+    ).push<bool>(MaterialPageRoute(builder: (_) => const OnboardingTour()));
+    await _repository.markOnboardingSeen();
+    if (startAlarm == true && mounted) await _addAlarm();
   }
 
   Future<String?> _saveAndSchedule(List<AlarmPlan> previousAlarms) async {
@@ -154,22 +167,60 @@ class _AlarmHomeState extends State<AlarmHome> {
     );
     if (result != null) {
       final notificationsAllowed = result.enabled
-          ? await AlarmNotifications.requestPermissions()
+          ? await _explainAndRequestPermissions()
           : true;
       final previous = List<AlarmPlan>.of(_alarms);
       setState(() => _alarms.add(result));
       final warning = await _saveAndSchedule(previous);
-      if (warning != null && mounted) _showMessage(warning);
       if (!notificationsAllowed && !kIsWeb && mounted) {
         _showMessage(
-          'Notifications are off. This alarm is saved but may not ring.',
+          'Alarm saved, but notification access is off. It may not ring.',
         );
+      } else if (warning != null && mounted) {
+        _showMessage(warning);
       }
       if (kIsWeb && mounted)
         _showMessage(
           'Alarm plans save here; ring scheduling works on iOS and Android.',
         );
     }
+  }
+
+  Future<bool> _explainAndRequestPermissions({bool force = false}) async {
+    if (kIsWeb) return true;
+    final notice = await AlarmNotifications.deliveryNotice();
+    if (!mounted) return false;
+    final explained = await _repository.hasExplainedPermissions();
+    if (!mounted) return false;
+    if (!force && explained) {
+      return notice == null;
+    }
+    final shouldContinue = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: panel,
+        title: const Text('Let your alarm ring'),
+        content: const Text(
+          'Rise Relay needs notification access to alert you while the app is closed. Android may also ask for exact alarm and lock-screen access so your relay can ring on time.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Not now'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Continue'),
+          ),
+        ],
+      ),
+    );
+    if (shouldContinue != true) return false;
+    await _repository.markPermissionsExplained();
+    final allowed = await AlarmNotifications.requestPermissions();
+    final updatedNotice = await AlarmNotifications.deliveryNotice();
+    if (mounted) setState(() => _deliveryNotice = updatedNotice);
+    return allowed;
   }
 
   Future<void> _editAlarm(AlarmPlan alarm) async {
@@ -181,7 +232,7 @@ class _AlarmHomeState extends State<AlarmHome> {
     );
     if (result != null) {
       final notificationsAllowed = result.enabled && !alarm.enabled
-          ? await AlarmNotifications.requestPermissions()
+          ? await _explainAndRequestPermissions()
           : true;
       final previous = List<AlarmPlan>.of(_alarms);
       setState(() {
@@ -189,16 +240,38 @@ class _AlarmHomeState extends State<AlarmHome> {
         if (index >= 0) _alarms[index] = result;
       });
       final warning = await _saveAndSchedule(previous);
-      if (warning != null && mounted) _showMessage(warning);
       if (!notificationsAllowed && !kIsWeb && mounted) {
         _showMessage(
-          'Notifications are off. This alarm is saved but may not ring.',
+          'Alarm saved, but notification access is off. It may not ring.',
         );
+      } else if (warning != null && mounted) {
+        _showMessage(warning);
       }
     }
   }
 
   Future<void> _deleteAlarm(AlarmPlan alarm) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: panel,
+        title: const Text('Delete this alarm?'),
+        content: Text(
+          '“${alarm.label}” and its relay reminders will be removed.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Keep alarm'),
+          ),
+          FilledButton.tonal(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
     final previous = List<AlarmPlan>.of(_alarms);
     setState(() => _alarms.removeWhere((item) => item.id == alarm.id));
     final warning = await _saveAndSchedule(previous);
@@ -207,7 +280,7 @@ class _AlarmHomeState extends State<AlarmHome> {
 
   Future<void> _setEnabled(AlarmPlan alarm, bool enabled) async {
     final notificationsAllowed = enabled
-        ? await AlarmNotifications.requestPermissions()
+        ? await _explainAndRequestPermissions()
         : true;
     final previous = List<AlarmPlan>.of(_alarms);
     setState(() {
@@ -215,11 +288,12 @@ class _AlarmHomeState extends State<AlarmHome> {
       if (index >= 0) _alarms[index] = alarm.copyWith(enabled: enabled);
     });
     final warning = await _saveAndSchedule(previous);
-    if (warning != null && mounted) _showMessage(warning);
     if (!notificationsAllowed && !kIsWeb && mounted) {
       _showMessage(
-        'Notifications are off. This alarm is saved but may not ring.',
+        'Alarm saved, but notification access is off. It may not ring.',
       );
+    } else if (warning != null && mounted) {
+      _showMessage(warning);
     }
   }
 
@@ -228,12 +302,37 @@ class _AlarmHomeState extends State<AlarmHome> {
       context: context,
       backgroundColor: panel,
       builder: (context) => SettingsSheet(
+        onTestAlarm: _testAlarm,
+        onReplayTour: _replayTour,
         onThemeSelected: (look) async {
           appLook.value = look;
           await _repository.saveTheme(look);
         },
       ),
     );
+  }
+
+  Future<void> _replayTour() async {
+    final startAlarm = await Navigator.of(
+      context,
+    ).push<bool>(MaterialPageRoute(builder: (_) => const OnboardingTour()));
+    await _repository.markOnboardingSeen();
+    if (startAlarm == true && mounted) await _addAlarm();
+  }
+
+  Future<void> _testAlarm() async {
+    if (kIsWeb) {
+      _showMessage('Test alarms are available in the iOS and Android apps.');
+      return;
+    }
+    final allowed = await _explainAndRequestPermissions(force: true);
+    if (!allowed) {
+      if (mounted) _showMessage('Allow notifications to run the alarm check.');
+      return;
+    }
+    await AlarmNotifications.testAlarm();
+    if (mounted)
+      _showMessage('Test alarm scheduled for about 12 seconds from now.');
   }
 
   void _showMessage(String message) {
@@ -281,13 +380,13 @@ class _AlarmHomeState extends State<AlarmHome> {
                       IconButton(
                         onPressed: _openSettings,
                         icon: const Icon(Icons.tune_rounded, color: muted),
-                        tooltip: 'Settings',
+                        tooltip: 'Appearance and setup',
                       ),
                     ],
                   ),
                   const SizedBox(height: 33),
                   const Text(
-                    'MAKE MORNINGS\nYOUR THING.',
+                    'A calmer way\nto wake up.',
                     style: TextStyle(
                       fontSize: 37,
                       height: 1.02,
@@ -297,16 +396,24 @@ class _AlarmHomeState extends State<AlarmHome> {
                   ),
                   const SizedBox(height: 12),
                   const Text(
-                    'A little nudge, then another. You’ve got this.',
+                    'Set your wake time. We’ll build the relay.',
                     style: TextStyle(color: muted, fontSize: 15),
                   ),
                   const SizedBox(height: 23),
                   _NextUpCard(alarms: _alarms),
+                  if (_deliveryNotice != null) ...[
+                    const SizedBox(height: 10),
+                    _DeliveryNotice(
+                      message: _deliveryNotice!,
+                      onReview: () =>
+                          _explainAndRequestPermissions(force: true),
+                    ),
+                  ],
                   const SizedBox(height: 27),
                   Row(
                     children: [
                       const Text(
-                        'YOUR RELAYS',
+                        'YOUR ALARMS',
                         style: TextStyle(
                           fontSize: 12,
                           color: muted,
@@ -317,16 +424,17 @@ class _AlarmHomeState extends State<AlarmHome> {
                       const SizedBox(width: 9),
                       _CountPill('$enabled on'),
                       const Spacer(),
-                      TextButton.icon(
-                        onPressed: _addAlarm,
-                        icon: const Icon(Icons.add_rounded, size: 18),
-                        label: const Text('New alarm'),
-                        style: TextButton.styleFrom(
-                          foregroundColor: Theme.of(
-                            context,
-                          ).colorScheme.primary,
+                      if (_alarms.isNotEmpty)
+                        TextButton.icon(
+                          onPressed: _addAlarm,
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          label: const Text('New alarm'),
+                          style: TextButton.styleFrom(
+                            foregroundColor: Theme.of(
+                              context,
+                            ).colorScheme.primary,
+                          ),
                         ),
-                      ),
                     ],
                   ),
                   const SizedBox(height: 3),
@@ -336,9 +444,9 @@ class _AlarmHomeState extends State<AlarmHome> {
                       child: Center(child: CircularProgressIndicator()),
                     )
                   else if (_alarms.isEmpty)
-                    const _EmptyState()
+                    _EmptyState(onAddAlarm: _addAlarm)
                   else
-                    ..._alarms.map(
+                    ..._sortedAlarms().map(
                       (alarm) => Padding(
                         padding: const EdgeInsets.only(bottom: 12),
                         child: _AlarmCard(
@@ -362,13 +470,20 @@ class _AlarmHomeState extends State<AlarmHome> {
           ],
         ),
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _addAlarm,
-        backgroundColor: Theme.of(context).colorScheme.primary,
-        foregroundColor: ink,
-        child: const Icon(Icons.add_rounded, size: 29),
-      ),
     );
+  }
+
+  List<AlarmPlan> _sortedAlarms() {
+    final sorted = List<AlarmPlan>.of(_alarms);
+    sorted.sort((a, b) {
+      final aNext = findNextRelayEvent([a]);
+      final bNext = findNextRelayEvent([b]);
+      if (aNext == null && bNext == null) return 0;
+      if (aNext == null) return 1;
+      if (bNext == null) return -1;
+      return aNext.when.compareTo(bNext.when);
+    });
+    return sorted;
   }
 }
 
@@ -378,8 +493,16 @@ class _NextUpCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final active = alarms.where((alarm) => alarm.enabled).toList();
-    final next = active.isEmpty ? null : active.first;
+    final next = findNextRelayEvent(alarms);
+    final now = DateTime.now();
+    final dateLabel = next == null
+        ? ''
+        : DateUtils.dateOnly(next.when) == DateUtils.dateOnly(now)
+        ? 'Today'
+        : DateUtils.dateOnly(next.when) ==
+              DateUtils.dateOnly(now.add(const Duration(days: 1)))
+        ? 'Tomorrow'
+        : weekdayNames[next.when.weekday - 1];
     return Container(
       padding: const EdgeInsets.all(19),
       decoration: BoxDecoration(
@@ -398,7 +521,7 @@ class _NextUpCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'NEXT UP',
+                  'NEXT TO RING',
                   style: TextStyle(
                     color: Theme.of(context).colorScheme.primary,
                     fontWeight: FontWeight.w800,
@@ -408,7 +531,9 @@ class _NextUpCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 7),
                 Text(
-                  next == null ? 'All clear' : formatTime(next.time),
+                  next == null
+                      ? 'All clear'
+                      : formatTime(TimeOfDay.fromDateTime(next.when)),
                   style: const TextStyle(
                     fontSize: 31,
                     fontWeight: FontWeight.w800,
@@ -419,7 +544,7 @@ class _NextUpCard extends StatelessWidget {
                 Text(
                   next == null
                       ? 'Add a relay when you’re ready.'
-                      : '${next.label} · ${describeDays(next.days)}',
+                      : '$dateLabel · ${next.alarm.label}${next.moment.isMain ? '' : ' · Nudge ${_nudgeRank(next)} ${_nudgeSide(next)}'}',
                   style: const TextStyle(color: muted, fontSize: 13),
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -443,6 +568,24 @@ class _NextUpCard extends StatelessWidget {
       ),
     );
   }
+}
+
+int _nudgeRank(UpcomingRelayEvent event) {
+  final mainIndex = switch (event.alarm.direction) {
+    RelayDirection.before || RelayDirection.both => event.alarm.reminderCount,
+    RelayDirection.after => 0,
+  };
+  return event.sequenceIndex < mainIndex
+      ? event.sequenceIndex + 1
+      : event.sequenceIndex - mainIndex;
+}
+
+String _nudgeSide(UpcomingRelayEvent event) {
+  final mainIndex = switch (event.alarm.direction) {
+    RelayDirection.before || RelayDirection.both => event.alarm.reminderCount,
+    RelayDirection.after => 0,
+  };
+  return event.sequenceIndex < mainIndex ? 'before' : 'after';
 }
 
 class _AlarmCard extends StatelessWidget {
@@ -502,19 +645,27 @@ class _AlarmCard extends StatelessWidget {
                       ],
                     ),
                   ),
-                  IconButton(
-                    onPressed: onDelete,
-                    tooltip: 'Delete alarm',
-                    icon: const Icon(
-                      Icons.delete_outline_rounded,
-                      color: muted,
-                      size: 20,
-                    ),
+                  PopupMenuButton<String>(
+                    tooltip: 'Alarm options',
+                    onSelected: (value) {
+                      if (value == 'delete') onDelete();
+                    },
+                    itemBuilder: (context) => const [
+                      PopupMenuItem(
+                        value: 'delete',
+                        child: ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.delete_outline_rounded),
+                          title: Text('Delete alarm'),
+                        ),
+                      ),
+                    ],
+                    icon: const Icon(Icons.more_horiz_rounded, color: muted),
                   ),
                   Switch(
                     value: alarm.enabled,
                     onChanged: onChanged,
-                    activeColor: Theme.of(context).colorScheme.primary,
+                    activeThumbColor: Theme.of(context).colorScheme.primary,
                   ),
                 ],
               ),
@@ -528,7 +679,7 @@ class _AlarmCard extends StatelessWidget {
                   ),
                   const SizedBox(width: 6),
                   Text(
-                    '$sideCount ${sideCount == 1 ? 'extra alarm' : 'extra alarms'} · every ${alarm.intervalMinutes} min · snooze ${alarm.snoozeMinutes}m',
+                    '${_relayCountLabel(alarm, sideCount)} · ${_directionLabel(alarm.direction)} · ${alarm.intervalMinutes} min apart',
                     style: const TextStyle(color: muted, fontSize: 12),
                   ),
                   const Spacer(),
@@ -549,15 +700,32 @@ class _AlarmCard extends StatelessWidget {
   }
 }
 
+String _directionLabel(RelayDirection direction) => switch (direction) {
+  RelayDirection.before => 'before',
+  RelayDirection.after => 'after',
+  RelayDirection.both => 'before + after',
+};
+
+String _relayCountLabel(AlarmPlan alarm, int total) =>
+    '${alarm.direction == RelayDirection.both ? alarm.reminderCount : total} ${alarm.direction == RelayDirection.both
+        ? 'per side'
+        : total == 1
+        ? 'nudge'
+        : 'nudges'}';
+
 class _SequenceStrip extends StatelessWidget {
   const _SequenceStrip({required this.sequence, required this.enabled});
   final List<RelayMoment> sequence;
   final bool enabled;
 
   @override
-  Widget build(BuildContext context) => SingleChildScrollView(
-    scrollDirection: Axis.horizontal,
-    child: Row(
+  Widget build(BuildContext context) => Semantics(
+    label:
+        'Relay sequence: ${sequence.map((moment) => formatTime(moment.time)).join(', then ')}',
+    excludeSemantics: true,
+    child: Wrap(
+      spacing: 3,
+      runSpacing: 5,
       children: sequence.asMap().entries.map((entry) {
         final moment = entry.value;
         final accent = Theme.of(context).colorScheme.primary;
@@ -618,7 +786,8 @@ class _CountPill extends StatelessWidget {
 }
 
 class _EmptyState extends StatelessWidget {
-  const _EmptyState();
+  const _EmptyState({required this.onAddAlarm});
+  final VoidCallback onAddAlarm;
   @override
   Widget build(BuildContext context) => Container(
     width: double.infinity,
@@ -627,9 +796,263 @@ class _EmptyState extends StatelessWidget {
       color: panel,
       borderRadius: BorderRadius.circular(20),
     ),
-    child: const Text(
-      'No alarms yet. Tap + to build your first relay.',
-      style: TextStyle(color: muted),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Your mornings, on your terms.',
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 6),
+        const Text(
+          'Set a wake-up time and we’ll line up the nudges around it.',
+          style: TextStyle(color: muted),
+        ),
+        const SizedBox(height: 16),
+        FilledButton.icon(
+          onPressed: onAddAlarm,
+          icon: const Icon(Icons.add_rounded),
+          label: const Text('Set my first alarm'),
+        ),
+      ],
+    ),
+  );
+}
+
+class _DeliveryNotice extends StatelessWidget {
+  const _DeliveryNotice({required this.message, required this.onReview});
+  final String message;
+  final Future<bool> Function() onReview;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.fromLTRB(13, 11, 8, 11),
+    decoration: BoxDecoration(
+      color: const Color(0xFF352B20),
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: const Color(0xFF72562F)),
+    ),
+    child: Row(
+      children: [
+        const Icon(
+          Icons.info_outline_rounded,
+          color: Color(0xFFFFCB7A),
+          size: 20,
+        ),
+        const SizedBox(width: 9),
+        Expanded(
+          child: Text(
+            message,
+            style: const TextStyle(fontSize: 12, color: Colors.white),
+          ),
+        ),
+        TextButton(onPressed: onReview, child: const Text('Review')),
+      ],
+    ),
+  );
+}
+
+class OnboardingTour extends StatefulWidget {
+  const OnboardingTour({super.key});
+
+  @override
+  State<OnboardingTour> createState() => _OnboardingTourState();
+}
+
+class _OnboardingTourState extends State<OnboardingTour> {
+  final PageController _pages = PageController();
+  int _page = 0;
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    super.dispose();
+  }
+
+  void _continue() {
+    if (_page == 2) {
+      Navigator.pop(context, true);
+    } else {
+      _pages.nextPage(
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = Theme.of(context).colorScheme.primary;
+    return Scaffold(
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 10, 24, 22),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  const Text(
+                    'RISE RELAY',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.3,
+                    ),
+                  ),
+                  const Spacer(),
+                  TextButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    child: const Text('Skip'),
+                  ),
+                ],
+              ),
+              Expanded(
+                child: PageView(
+                  controller: _pages,
+                  physics: const NeverScrollableScrollPhysics(),
+                  onPageChanged: (page) => setState(() => _page = page),
+                  children: [
+                    _TourPage(
+                      icon: Icons.wb_sunny_rounded,
+                      title: 'One wake-up time.\nA relay to get there.',
+                      body:
+                          'Choose when you need to be up. Rise Relay adds gentle nudges around that time.',
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 17,
+                        ),
+                        decoration: BoxDecoration(
+                          color: panel,
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        child: const _SequenceStrip(
+                          sequence: [
+                            RelayMoment(minuteOfDay: 345, isMain: false),
+                            RelayMoment(minuteOfDay: 350, isMain: false),
+                            RelayMoment(minuteOfDay: 355, isMain: false),
+                            RelayMoment(minuteOfDay: 360, isMain: true),
+                          ],
+                          enabled: true,
+                        ),
+                      ),
+                    ),
+                    _TourPage(
+                      icon: Icons.tune_rounded,
+                      title: 'Set the rhythm.',
+                      body:
+                          'Put nudges before, after, or on both sides. Choose how many and how far apart.',
+                      child: const _TourExample(
+                        leading: 'Wake at 6:00',
+                        detail: '3 nudges · every 5 minutes',
+                      ),
+                    ),
+                    _TourPage(
+                      icon: Icons.calendar_month_rounded,
+                      title: 'Make it fit your week.',
+                      body:
+                          'Choose repeat days, set a snooze, or add a small wake-up challenge. You can change everything later.',
+                      child: const _TourExample(
+                        leading: 'Weekdays',
+                        detail: 'Sound · snooze · challenge',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: List.generate(
+                  3,
+                  (index) => AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    margin: const EdgeInsets.symmetric(horizontal: 4),
+                    width: _page == index ? 22 : 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: _page == index ? accent : const Color(0xFF596174),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 17),
+              SizedBox(
+                width: double.infinity,
+                height: 54,
+                child: FilledButton(
+                  onPressed: _continue,
+                  child: Text(_page == 2 ? 'Set my first alarm' : 'Next'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TourPage extends StatelessWidget {
+  const _TourPage({
+    required this.icon,
+    required this.title,
+    required this.body,
+    required this.child,
+  });
+  final IconData icon;
+  final String title;
+  final String body;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisAlignment: MainAxisAlignment.center,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Icon(icon, color: Theme.of(context).colorScheme.primary, size: 56),
+      const SizedBox(height: 25),
+      Text(
+        title,
+        textAlign: TextAlign.center,
+        style: const TextStyle(
+          fontSize: 31,
+          height: 1.08,
+          fontWeight: FontWeight.w900,
+          letterSpacing: -1,
+        ),
+      ),
+      const SizedBox(height: 13),
+      Text(
+        body,
+        textAlign: TextAlign.center,
+        style: const TextStyle(color: muted, fontSize: 16, height: 1.4),
+      ),
+      const SizedBox(height: 28),
+      child,
+    ],
+  );
+}
+
+class _TourExample extends StatelessWidget {
+  const _TourExample({required this.leading, required this.detail});
+  final String leading;
+  final String detail;
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(18),
+    decoration: BoxDecoration(
+      color: panel,
+      borderRadius: BorderRadius.circular(18),
+    ),
+    child: Column(
+      children: [
+        Text(
+          leading,
+          style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+        ),
+        const SizedBox(height: 6),
+        Text(detail, style: const TextStyle(color: muted)),
+      ],
     ),
   );
 }
@@ -644,6 +1067,7 @@ class AlarmEditor extends StatefulWidget {
 class _AlarmEditorState extends State<AlarmEditor> {
   late TimeOfDay _time;
   late Set<int> _days;
+  late bool _customDays;
   late RelayDirection _direction;
   late int _interval;
   late int _count;
@@ -657,8 +1081,9 @@ class _AlarmEditorState extends State<AlarmEditor> {
   void initState() {
     super.initState();
     final alarm = widget.existing;
-    _time = alarm?.time ?? const TimeOfDay(hour: 6, minute: 0);
+    _time = alarm?.time ?? const TimeOfDay(hour: 7, minute: 0);
     _days = {...?alarm?.days};
+    _customDays = false;
     _direction = alarm?.direction ?? RelayDirection.before;
     _interval = alarm?.intervalMinutes ?? 5;
     _count = alarm?.reminderCount ?? 3;
@@ -666,7 +1091,34 @@ class _AlarmEditorState extends State<AlarmEditor> {
     _soundEnabled = alarm?.soundEnabled ?? true;
     _vibrationEnabled = alarm?.vibrationEnabled ?? true;
     _challenge = alarm?.challenge ?? WakeChallenge.none;
-    _label = TextEditingController(text: alarm?.label ?? 'Fresh start');
+    _label = TextEditingController(text: alarm?.label ?? 'Wake up');
+  }
+
+  String get _repeatChoice {
+    if (_customDays) return 'Custom';
+    if (_days.isEmpty) return 'Once';
+    if (_days.length == 5 && !_days.contains(6) && !_days.contains(7)) {
+      return 'Weekdays';
+    }
+    if (_days.length == 2 && _days.contains(6) && _days.contains(7)) {
+      return 'Weekends';
+    }
+    return 'Custom';
+  }
+
+  void _chooseRepeat(String choice) {
+    setState(() {
+      _customDays = choice == 'Custom';
+      if (choice == 'Once') {
+        _days = {};
+      } else if (choice == 'Weekdays') {
+        _days = {1, 2, 3, 4, 5};
+      } else if (choice == 'Weekends') {
+        _days = {6, 7};
+      } else if (_days.isEmpty) {
+        _days = {1, 2, 3, 4, 5};
+      }
+    });
   }
 
   @override
@@ -716,294 +1168,371 @@ class _AlarmEditorState extends State<AlarmEditor> {
           20,
           MediaQuery.viewInsetsOf(context).bottom + 18,
         ),
-        child: SingleChildScrollView(
+        child: SizedBox(
+          height:
+              MediaQuery.sizeOf(context).height -
+              MediaQuery.viewInsetsOf(context).bottom -
+              40,
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
             children: [
-              Center(
-                child: Container(
-                  width: 38,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF596174),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 20),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      widget.existing == null
-                          ? 'Build a relay'
-                          : 'Tune your relay',
-                      style: const TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close_rounded, color: muted),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              InkWell(
-                onTap: _pickTime,
-                borderRadius: BorderRadius.circular(18),
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(17),
-                  decoration: BoxDecoration(
-                    color: ink,
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                  child: Row(
+              Expanded(
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(
-                        Icons.alarm_rounded,
-                        color: Theme.of(context).colorScheme.primary,
-                        size: 26,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          formatTime(_time),
-                          style: const TextStyle(
-                            fontSize: 32,
-                            fontWeight: FontWeight.w800,
+                      Center(
+                        child: Container(
+                          width: 38,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF596174),
+                            borderRadius: BorderRadius.circular(4),
                           ),
                         ),
                       ),
-                      Text(
-                        'CHANGE',
-                        style: TextStyle(
-                          color: Theme.of(context).colorScheme.primary,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 1,
+                      const SizedBox(height: 20),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              widget.existing == null
+                                  ? 'Build a relay'
+                                  : 'Tune your relay',
+                              style: const TextStyle(
+                                fontSize: 24,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: () => Navigator.pop(context),
+                            icon: const Icon(Icons.close_rounded, color: muted),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      InkWell(
+                        onTap: _pickTime,
+                        borderRadius: BorderRadius.circular(18),
+                        child: Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(17),
+                          decoration: BoxDecoration(
+                            color: ink,
+                            borderRadius: BorderRadius.circular(18),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.alarm_rounded,
+                                color: Theme.of(context).colorScheme.primary,
+                                size: 26,
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  formatTime(_time),
+                                  style: const TextStyle(
+                                    fontSize: 32,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                'CHANGE',
+                                style: TextStyle(
+                                  color: Theme.of(context).colorScheme.primary,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 1,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
+                      ),
+                      const SizedBox(height: 15),
+                      TextField(
+                        controller: _label,
+                        textCapitalization: TextCapitalization.sentences,
+                        decoration: const InputDecoration(
+                          labelText: 'Give it a name',
+                          prefixIcon: Icon(Icons.edit_note_rounded),
+                          filled: true,
+                          fillColor: ink,
+                          border: OutlineInputBorder(
+                            borderSide: BorderSide.none,
+                            borderRadius: BorderRadius.all(Radius.circular(15)),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      const _SectionLabel('REPEAT'),
+                      const SizedBox(height: 9),
+                      Wrap(
+                        spacing: 7,
+                        runSpacing: 7,
+                        children: ['Once', 'Weekdays', 'Weekends', 'Custom']
+                            .map(
+                              (choice) => ChoiceChip(
+                                label: Text(choice),
+                                selected: _repeatChoice == choice,
+                                onSelected: (_) => _chooseRepeat(choice),
+                              ),
+                            )
+                            .toList(),
+                      ),
+                      if (_repeatChoice == 'Custom') ...[
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 6,
+                          children: List.generate(7, (index) {
+                            final day = index + 1;
+                            final selected = _days.contains(day);
+                            return Semantics(
+                              button: true,
+                              selected: selected,
+                              label: weekdayNames[index],
+                              child: Tooltip(
+                                message: weekdayNames[index],
+                                child: SizedBox(
+                                  width: 42,
+                                  height: 48,
+                                  child: FilterChip(
+                                    label: Text(weekdayLabels[index]),
+                                    selected: selected,
+                                    showCheckmark: false,
+                                    onSelected: (value) => setState(() {
+                                      _customDays = true;
+                                      if (value) {
+                                        _days.add(day);
+                                      } else {
+                                        _days.remove(day);
+                                        if (_days.isEmpty) _days = {day};
+                                      }
+                                    }),
+                                  ),
+                                ),
+                              ),
+                            );
+                          }),
+                        ),
+                      ],
+                      const SizedBox(height: 19),
+                      const _SectionLabel('EXTRA NUDGES'),
+                      const SizedBox(height: 9),
+                      SegmentedButton<RelayDirection>(
+                        segments: const [
+                          ButtonSegment(
+                            value: RelayDirection.before,
+                            label: Text('Before'),
+                            icon: Icon(Icons.south_west_rounded, size: 16),
+                          ),
+                          ButtonSegment(
+                            value: RelayDirection.after,
+                            label: Text('After'),
+                            icon: Icon(Icons.north_east_rounded, size: 16),
+                          ),
+                          ButtonSegment(
+                            value: RelayDirection.both,
+                            label: Text('Both'),
+                            icon: Icon(Icons.compare_arrows_rounded, size: 16),
+                          ),
+                        ],
+                        selected: {_direction},
+                        onSelectionChanged: (selection) =>
+                            setState(() => _direction = selection.first),
+                        showSelectedIcon: false,
+                      ),
+                      const SizedBox(height: 13),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _StepperTile(
+                              label: 'GAP',
+                              value: '$_interval min',
+                              onMinus: _interval > 1
+                                  ? () => setState(() => _interval--)
+                                  : null,
+                              onPlus: _interval < 120
+                                  ? () => setState(() => _interval++)
+                                  : null,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _StepperTile(
+                              label: 'NUDGES PER SIDE',
+                              value: '$_count',
+                              onMinus: _count > 0
+                                  ? () => setState(() => _count--)
+                                  : null,
+                              onPlus: _count < 6
+                                  ? () => setState(() => _count++)
+                                  : null,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 17),
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: ink,
+                          borderRadius: BorderRadius.circular(15),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'YOUR SEQUENCE',
+                              style: TextStyle(
+                                color: muted,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 1.1,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            _SequenceStrip(sequence: sequence, enabled: true),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      ExpansionTile(
+                        tilePadding: EdgeInsets.zero,
+                        childrenPadding: EdgeInsets.zero,
+                        title: const Text(
+                          'More options',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        subtitle: const Text(
+                          'Sound, vibration, snooze, challenge',
+                          style: TextStyle(color: muted, fontSize: 12),
+                        ),
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 13),
+                            decoration: BoxDecoration(
+                              color: ink,
+                              borderRadius: BorderRadius.circular(15),
+                            ),
+                            child: Column(
+                              children: [
+                                SwitchListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  title: const Text('Alarm sound'),
+                                  subtitle: Text(
+                                    defaultTargetPlatform == TargetPlatform.iOS
+                                        ? 'System alarm or notification sound'
+                                        : 'Use the device’s notification sound',
+                                    style: TextStyle(
+                                      color: muted,
+                                      fontSize: 11,
+                                    ),
+                                  ),
+                                  value: _soundEnabled,
+                                  activeThumbColor: Theme.of(
+                                    context,
+                                  ).colorScheme.primary,
+                                  onChanged: (value) =>
+                                      setState(() => _soundEnabled = value),
+                                ),
+                                const Divider(
+                                  height: 1,
+                                  color: Color(0xFF2C3344),
+                                ),
+                                SwitchListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  title: const Text('Vibrate'),
+                                  subtitle:
+                                      defaultTargetPlatform ==
+                                          TargetPlatform.iOS
+                                      ? const Text(
+                                          'Managed by iPhone alarm settings',
+                                          style: TextStyle(
+                                            color: muted,
+                                            fontSize: 11,
+                                          ),
+                                        )
+                                      : null,
+                                  value: _vibrationEnabled,
+                                  activeThumbColor: Theme.of(
+                                    context,
+                                  ).colorScheme.primary,
+                                  onChanged:
+                                      defaultTargetPlatform ==
+                                          TargetPlatform.iOS
+                                      ? null
+                                      : (value) => setState(
+                                          () => _vibrationEnabled = value,
+                                        ),
+                                ),
+                                const Divider(
+                                  height: 1,
+                                  color: Color(0xFF2C3344),
+                                ),
+                                ListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  title: const Text('Snooze length'),
+                                  trailing: DropdownButton<int>(
+                                    value: _snoozeMinutes,
+                                    dropdownColor: panel,
+                                    items: const [3, 5, 7, 9, 10, 15]
+                                        .map(
+                                          (minutes) => DropdownMenuItem(
+                                            value: minutes,
+                                            child: Text('$minutes min'),
+                                          ),
+                                        )
+                                        .toList(),
+                                    onChanged: (value) {
+                                      if (value != null)
+                                        setState(() => _snoozeMinutes = value);
+                                    },
+                                  ),
+                                ),
+                                const Divider(
+                                  height: 1,
+                                  color: Color(0xFF2C3344),
+                                ),
+                                ListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  title: const Text('Wake-up challenge'),
+                                  trailing: DropdownButton<WakeChallenge>(
+                                    value: _challenge,
+                                    dropdownColor: panel,
+                                    items: const [
+                                      DropdownMenuItem(
+                                        value: WakeChallenge.none,
+                                        child: Text('None'),
+                                      ),
+                                      DropdownMenuItem(
+                                        value: WakeChallenge.quickTap,
+                                        child: Text('Tap game'),
+                                      ),
+                                      DropdownMenuItem(
+                                        value: WakeChallenge.math,
+                                        child: Text('Quick math'),
+                                      ),
+                                    ],
+                                    onChanged: (value) {
+                                      if (value != null)
+                                        setState(() => _challenge = value);
+                                    },
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
                 ),
               ),
-              const SizedBox(height: 15),
-              TextField(
-                controller: _label,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: const InputDecoration(
-                  labelText: 'Give it a name',
-                  prefixIcon: Icon(Icons.edit_note_rounded),
-                  filled: true,
-                  fillColor: ink,
-                  border: OutlineInputBorder(
-                    borderSide: BorderSide.none,
-                    borderRadius: BorderRadius.all(Radius.circular(15)),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 18),
-              const _SectionLabel('REPEAT'),
-              const SizedBox(height: 9),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: List.generate(7, (index) {
-                  final day = index + 1;
-                  final selected = _days.contains(day);
-                  return GestureDetector(
-                    onTap: () => setState(
-                      () => selected ? _days.remove(day) : _days.add(day),
-                    ),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 160),
-                      width: 39,
-                      height: 39,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: selected
-                            ? Theme.of(context).colorScheme.primary
-                            : ink,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Text(
-                        weekdayLabels[index],
-                        style: TextStyle(
-                          color: selected ? ink : muted,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                  );
-                }),
-              ),
-              const SizedBox(height: 19),
-              const _SectionLabel('EXTRA NUDGES'),
-              const SizedBox(height: 9),
-              SegmentedButton<RelayDirection>(
-                segments: const [
-                  ButtonSegment(
-                    value: RelayDirection.before,
-                    label: Text('Before'),
-                    icon: Icon(Icons.south_west_rounded, size: 16),
-                  ),
-                  ButtonSegment(
-                    value: RelayDirection.after,
-                    label: Text('After'),
-                    icon: Icon(Icons.north_east_rounded, size: 16),
-                  ),
-                  ButtonSegment(
-                    value: RelayDirection.both,
-                    label: Text('Both'),
-                    icon: Icon(Icons.compare_arrows_rounded, size: 16),
-                  ),
-                ],
-                selected: {_direction},
-                onSelectionChanged: (selection) =>
-                    setState(() => _direction = selection.first),
-                showSelectedIcon: false,
-              ),
-              const SizedBox(height: 13),
-              Row(
-                children: [
-                  Expanded(
-                    child: _StepperTile(
-                      label: 'GAP',
-                      value: '$_interval min',
-                      onMinus: _interval > 1
-                          ? () => setState(() => _interval--)
-                          : null,
-                      onPlus: _interval < 120
-                          ? () => setState(() => _interval++)
-                          : null,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _StepperTile(
-                      label: 'NUDGES / SIDE',
-                      value: '$_count',
-                      onMinus: _count > 1
-                          ? () => setState(() => _count--)
-                          : null,
-                      onPlus: _count < 6
-                          ? () => setState(() => _count++)
-                          : null,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 17),
-              const _SectionLabel('WAKE-UP SETTINGS'),
-              const SizedBox(height: 9),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 13),
-                decoration: BoxDecoration(
-                  color: ink,
-                  borderRadius: BorderRadius.circular(15),
-                ),
-                child: Column(
-                  children: [
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Alarm sound'),
-                      subtitle: const Text(
-                        'Use the device’s notification sound',
-                        style: TextStyle(color: muted, fontSize: 11),
-                      ),
-                      value: _soundEnabled,
-                      activeColor: Theme.of(context).colorScheme.primary,
-                      onChanged: (value) =>
-                          setState(() => _soundEnabled = value),
-                    ),
-                    const Divider(height: 1, color: Color(0xFF2C3344)),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Vibrate'),
-                      value: _vibrationEnabled,
-                      activeColor: Theme.of(context).colorScheme.primary,
-                      onChanged: (value) =>
-                          setState(() => _vibrationEnabled = value),
-                    ),
-                    const Divider(height: 1, color: Color(0xFF2C3344)),
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Snooze length'),
-                      trailing: DropdownButton<int>(
-                        value: _snoozeMinutes,
-                        dropdownColor: panel,
-                        items: const [3, 5, 7, 9, 10, 15]
-                            .map(
-                              (minutes) => DropdownMenuItem(
-                                value: minutes,
-                                child: Text('$minutes min'),
-                              ),
-                            )
-                            .toList(),
-                        onChanged: (value) {
-                          if (value != null)
-                            setState(() => _snoozeMinutes = value);
-                        },
-                      ),
-                    ),
-                    const Divider(height: 1, color: Color(0xFF2C3344)),
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Wake-up challenge'),
-                      trailing: DropdownButton<WakeChallenge>(
-                        value: _challenge,
-                        dropdownColor: panel,
-                        items: const [
-                          DropdownMenuItem(
-                            value: WakeChallenge.none,
-                            child: Text('None'),
-                          ),
-                          DropdownMenuItem(
-                            value: WakeChallenge.quickTap,
-                            child: Text('Tap game'),
-                          ),
-                          DropdownMenuItem(
-                            value: WakeChallenge.math,
-                            child: Text('Quick math'),
-                          ),
-                        ],
-                        onChanged: (value) {
-                          if (value != null) setState(() => _challenge = value);
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 15),
-              Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: ink,
-                  borderRadius: BorderRadius.circular(15),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'YOUR SEQUENCE',
-                      style: TextStyle(
-                        color: muted,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 1.1,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    _SequenceStrip(sequence: sequence, enabled: true),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 17),
+              const SizedBox(height: 10),
               SizedBox(
                 width: double.infinity,
                 height: 52,
@@ -1017,9 +1546,7 @@ class _AlarmEditorState extends State<AlarmEditor> {
                     ),
                   ),
                   child: Text(
-                    widget.existing == null
-                        ? 'Save this relay'
-                        : 'Save changes',
+                    widget.existing == null ? 'Save alarm' : 'Save changes',
                     style: const TextStyle(
                       fontWeight: FontWeight.w800,
                       fontSize: 15,
@@ -1109,8 +1636,15 @@ class _StepperTile extends StatelessWidget {
 }
 
 class SettingsSheet extends StatelessWidget {
-  const SettingsSheet({super.key, required this.onThemeSelected});
+  const SettingsSheet({
+    super.key,
+    required this.onThemeSelected,
+    required this.onTestAlarm,
+    required this.onReplayTour,
+  });
   final ValueChanged<String> onThemeSelected;
+  final VoidCallback onTestAlarm;
+  final VoidCallback onReplayTour;
 
   @override
   Widget build(BuildContext context) => SafeArea(
@@ -1121,15 +1655,40 @@ class SettingsSheet extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
-            'Make it yours',
+            'Appearance & setup',
             style: TextStyle(fontSize: 23, fontWeight: FontWeight.w800),
           ),
           const SizedBox(height: 7),
           const Text(
-            'Pick a little color for your mornings.',
+            'Choose a look and check that alerts can reach you.',
             style: TextStyle(color: muted),
           ),
           const SizedBox(height: 20),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.notifications_active_outlined),
+            title: const Text('Test alarm'),
+            subtitle: const Text('Sends a test alert in about 12 seconds'),
+            onTap: () {
+              Navigator.pop(context);
+              Future.microtask(onTestAlarm);
+            },
+          ),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.play_circle_outline_rounded),
+            title: const Text('Quick tour'),
+            subtitle: const Text('See how the relay works'),
+            onTap: () {
+              Navigator.pop(context);
+              Future.microtask(onReplayTour);
+            },
+          ),
+          const Divider(color: Color(0xFF2C3344)),
+          const Padding(
+            padding: EdgeInsets.only(top: 8, bottom: 4),
+            child: _SectionLabel('COLOR THEME'),
+          ),
           for (final look in ['lime', 'coral', 'sky', 'violet'])
             ListTile(
               contentPadding: EdgeInsets.zero,
